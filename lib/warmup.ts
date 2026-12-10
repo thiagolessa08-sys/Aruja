@@ -4,6 +4,8 @@ import { resumoDivida } from '@/lib/divida-engine'
 import { resumoCobranca } from '@/lib/cobranca-engine'
 import { contribuinteBase, contribuinteEstoque, devedoresPorSetor, vinculosContribuinte, scoreContribuinte, dataAtualizacaoContribuinte } from '@/lib/contribuinte-filtros'
 import { invalidate } from '@/lib/cache'
+import { agentQuery, idadeCacheConsulta } from '@/lib/agent'
+import { carregarConsultasQuentes, listarConsultasQuentes } from '@/lib/consultas-quentes'
 import type { GrupoTributo } from '@/lib/tributos'
 
 const GRUPOS: GrupoTributo[] = ['iptu', 'itbi', 'isscc', 'iss', 'tfe', 'tfhs', 'outros']
@@ -69,6 +71,30 @@ function horaAruja(): { h: number; ymd: string } {
 // Horários de re-aquecimento (carga diária cai de madrugada; garantimos 8h e 12h).
 const HORAS_REAQUECER = [8, 12]
 
+// Reexecuta, uma a uma, as consultas lentas que o painel já fez (registro em
+// lib/consultas-quentes.ts): mantém o banco "quente" e o cache de resultados cheio para
+// QUALQUER tela, sem listar tela por tela. Só roda no horário comercial de Arujá e para
+// depois de ~8 min para não competir com os usuários.
+let reaquecendo = false
+async function reaquecerConsultasQuentes() {
+  if (reaquecendo) return
+  const { h } = horaAruja()
+  if (h < 6 || h >= 22) return
+  reaquecendo = true
+  const limiteTempo = Date.now() + 8 * 60 * 1000
+  try {
+    await carregarConsultasQuentes()
+    for (const c of listarConsultasQuentes()) {
+      if (Date.now() > limiteTempo) break
+      const idade = idadeCacheConsulta(c.sql, c.limit)
+      if (idade !== null && idade < 10 * 60 * 1000) continue // ainda fresca
+      try { await agentQuery(c.sql, c.limit, true) } catch { /* ignora */ }
+    }
+  } finally {
+    reaquecendo = false
+  }
+}
+
 let iniciado = false
 
 export function warmup() {
@@ -76,7 +102,10 @@ export function warmup() {
   iniciado = true
 
   // Primeira carga ~3s após o boot (deixa o servidor subir antes).
-  setTimeout(() => { void runAll() }, 3000)
+  setTimeout(() => { void runAll().then(() => reaquecerConsultasQuentes()) }, 3000)
+
+  // A cada 12 min refaz as consultas lentas (TTL do cache de resultados é 20 min).
+  setInterval(() => { void reaquecerConsultasQuentes() }, 12 * 60 * 1000)
 
   // Sentinela: a cada minuto verifica se bateu 8h ou 12h (Arujá). Ao bater, invalida
   // o cache e reabastece — pega a carga diária nova. Trava por hora para não repetir.
@@ -88,6 +117,6 @@ export function warmup() {
     if (marca === ultima) return
     ultima = marca
     invalidate()
-    void runAll()
+    void runAll().then(() => reaquecerConsultasQuentes())
   }, 60 * 1000)
 }

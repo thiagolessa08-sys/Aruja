@@ -1,3 +1,4 @@
+import { registrarConsulta } from '@/lib/consultas-quentes'
 // Remove barra(s) final(is) para não gerar caminho com barra dupla (ex.: '//query' → 404).
 const AGENT_URL = (process.env.AGENT_URL || '').replace(/\/+$/, '')
 const AGENT_API_KEY = process.env.AGENT_API_KEY!
@@ -58,7 +59,57 @@ export interface QueryResult {
   truncated: boolean
 }
 
-export async function agentQuery(sql: string, limit = 500): Promise<QueryResult> {
+// Cache curto de resultados + deduplicação de consultas simultâneas idênticas. Várias rotas da
+// mesma tela pedem as mesmas consultas ao mesmo tempo; sem isso cada uma ia ao banco (lento).
+// TTL curto porque os caches de cada engine (lib/cache.ts) já cobrem o longo prazo.
+const RESULT_TTL_MS = 20 * 60 * 1000
+const MAX_ENTRADAS = 400
+const MAX_LINHAS_CACHE = 3000
+const resultados = new Map<string, { r: QueryResult; exp: number; t: number }>()
+const emVoo = new Map<string, Promise<QueryResult>>()
+
+export function idadeCacheConsulta(sql: string, limit: number): number | null {
+  const hit = resultados.get(chaveConsulta(sql, limit))
+  return hit ? Date.now() - hit.t : null
+}
+
+function chaveConsulta(sql: string, limit: number) {
+  return `${limit}|${sql.replace(/\s+/g, ' ').trim()}`
+}
+
+// forcar=true (usado pelo warmup): ignora o cache, reexecuta e regrava.
+export async function agentQuery(sql: string, limit = 500, forcar = false): Promise<QueryResult> {
+  const cacheavel = /^\s*(select|with)\b/i.test(sql)
+  if (!cacheavel) return agentQueryRaw(sql, limit)
+  const k = chaveConsulta(sql, limit)
+  if (!forcar) {
+    const hit = resultados.get(k)
+    if (hit && hit.exp > Date.now()) return hit.r
+    const pend = emVoo.get(k)
+    if (pend) return pend
+  }
+  const p = (async () => {
+    const ini = Date.now()
+    try {
+      const r = await agentQueryRaw(sql, limit)
+      registrarConsulta(sql, limit, Date.now() - ini)
+      if (r.rows.length <= MAX_LINHAS_CACHE) {
+        resultados.set(k, { r, exp: Date.now() + RESULT_TTL_MS, t: Date.now() })
+        if (resultados.size > MAX_ENTRADAS) {
+          const velha = Array.from(resultados.entries()).sort((a, b) => a[1].t - b[1].t)[0]
+          if (velha) resultados.delete(velha[0])
+        }
+      }
+      return r
+    } finally {
+      emVoo.delete(k)
+    }
+  })()
+  emVoo.set(k, p)
+  return p
+}
+
+async function agentQueryRaw(sql: string, limit: number): Promise<QueryResult> {
   const res = await fetch(`${AGENT_URL}/query`, {
     method: 'POST',
     headers: headers(),
