@@ -2,7 +2,7 @@ import { serieTributo, rankingTributos, bucketsIptu, arrecadadoIptuMes, qtdImove
 import { bairrosIptu, rankingIptu, resumoIptu } from '@/lib/iptu-agg'
 import { resumoDivida } from '@/lib/divida-engine'
 import { resumoCobranca } from '@/lib/cobranca-engine'
-import { contribuinteBase, contribuinteEstoque, devedoresPorSetor, vinculosContribuinte } from '@/lib/contribuinte-filtros'
+import { contribuinteBase, contribuinteEstoque, devedoresPorSetor, vinculosContribuinte, scoreContribuinte, dataAtualizacaoContribuinte } from '@/lib/contribuinte-filtros'
 import { invalidate } from '@/lib/cache'
 import type { GrupoTributo } from '@/lib/tributos'
 
@@ -35,6 +35,11 @@ async function runAll() {
 
   // --- Contribuintes: filtros padrão da tela (sem filtro e ano atual) ---
   try { await contribuinteBase() } catch { /* ignora */ }
+  try { await dataAtualizacaoContribuinte() } catch { /* ignora */ }
+  // Score (junta parcelas x guias: a consulta mais pesada da tela) — o card de graficos espera por ele.
+  for (const p of ['', 'F', 'J'] as const) {
+    try { await scoreContribuinte(p) } catch { /* ignora */ }
+  }
   for (const ano of ['', anoAtual] as const) {
     const f = { ano, pessoa: '' as const, mes: '' as const }
     try { await contribuinteEstoque(ano, '') } catch { /* ignora */ }
