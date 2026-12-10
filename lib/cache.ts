@@ -5,14 +5,27 @@
 
 interface Entry { value: unknown; exp: number }
 const store = new Map<string, Entry>()
+// Consultas em andamento por chave: quando várias rotas pedem a mesma coisa ao mesmo tempo
+// (ex.: kpis + insights + graficos de Contribuintes), só UMA vai ao agente e as demais esperam.
+const emVoo = new Map<string, Promise<unknown>>()
 
 export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
   const hit = store.get(key)
   const now = Date.now()
   if (hit && hit.exp > now) return hit.value as T
-  const value = await fn()
-  store.set(key, { value, exp: now + ttlMs })
-  return value
+  const pendente = emVoo.get(key)
+  if (pendente) return pendente as Promise<T>
+  const p = (async () => {
+    try {
+      const value = await fn()
+      store.set(key, { value, exp: Date.now() + ttlMs })
+      return value
+    } finally {
+      emVoo.delete(key)
+    }
+  })()
+  emVoo.set(key, p)
+  return p
 }
 
 export function invalidate(prefix?: string) {

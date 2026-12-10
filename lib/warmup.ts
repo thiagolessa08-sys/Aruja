@@ -2,6 +2,7 @@ import { serieTributo, rankingTributos, bucketsIptu, arrecadadoIptuMes, qtdImove
 import { bairrosIptu, rankingIptu, resumoIptu } from '@/lib/iptu-agg'
 import { resumoDivida } from '@/lib/divida-engine'
 import { resumoCobranca } from '@/lib/cobranca-engine'
+import { contribuinteBase, contribuinteEstoque, devedoresPorSetor, vinculosContribuinte } from '@/lib/contribuinte-filtros'
 import { invalidate } from '@/lib/cache'
 import type { GrupoTributo } from '@/lib/tributos'
 
@@ -30,6 +31,15 @@ async function runAll() {
     for (const met of ['lancado', 'arrecadado', 'emAberto', 'inadimplencia'] as const) {
       try { await rankingIptu(tipo, anoAtual, met, null) } catch { /* ignora */ }
     }
+  }
+
+  // --- Contribuintes: filtros padrão da tela (sem filtro e ano atual) ---
+  try { await contribuinteBase() } catch { /* ignora */ }
+  for (const ano of ['', anoAtual] as const) {
+    const f = { ano, pessoa: '' as const, mes: '' as const }
+    try { await contribuinteEstoque(ano, '') } catch { /* ignora */ }
+    try { await devedoresPorSetor(f) } catch { /* ignora */ }
+    try { await vinculosContribuinte(f) } catch { /* ignora */ }
   }
 
   // --- Demais tributos e telas ---
