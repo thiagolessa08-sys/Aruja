@@ -53,9 +53,14 @@ async function runAll() {
   for (const g of GRUPOS) {
     try { await serieTributo(g) } catch { /* ignora */ }
   }
-  try { await rankingTributos(false, 2025) } catch { /* ignora */ }
+  // Ano atual (padrão da tela) e o anterior — antes estava fixo em 2025 e a tela abria em 2026 (cache frio).
+  for (const a of [anoAtual, anoAtual - 1]) {
+    try { await rankingTributos(false, a) } catch { /* ignora */ }
+  }
   try { await resumoDivida() } catch { /* ignora */ }
-  try { await resumoCobranca(2025) } catch { /* ignora */ }
+  for (const a of [anoAtual, anoAtual - 1]) {
+    try { await resumoCobranca(a) } catch { /* ignora */ }
+  }
 }
 
 // Hora atual no fuso de Arujá (America/Sao_Paulo), independente do fuso do servidor.
